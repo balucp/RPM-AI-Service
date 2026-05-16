@@ -1,0 +1,93 @@
+################################ DATALOADER ##############################
+load:
+  storage: read_data
+  module: SingleCSVLoader
+  params:
+    data_path: 3_cases.csv
+    timestamp: Created Date
+    time_cols:
+      - Created Date
+    case_id: LinkedCaseID
+    subject_id: KeyID
+    time_series_features:
+      HR: Heart Rate BPM for Nurse Charting Vital Signs
+      RR: Respiration Breadths Per Min for Nurse Charting Vital Signs
+      SpO2: O2 Saturation for Nurse Charting Vital Signs
+      SBP: Blood Pressure Systolic NIBP for Nurse Charting Vital Signs
+      TEMP: Temperature for Nurse Charting Vital Signs
+    attribute_features:
+      Age: Age
+      Gender: Gender
+############################# PREPROCESSING #################################
+preprocess:
+  dependency: load
+  storage: feature
+  action:
+    - reorder
+    - remove_nan_timepoint
+    - remove_nan_case
+    - roll_agg
+    - remove_nan_agg_case
+    - create_label_feature
+    - encode_age
+    - encode_gender
+  action_module:
+    reorder:
+      module: ColumnReorderer
+      params:
+        new_cols:
+          - RR
+          - HR
+          - SpO2
+          - SBP
+          - TEMP
+    remove_nan_timepoint:
+      module: NanRemover
+      params:
+        how: all
+    remove_nan_case:
+      module: NanSetRemover
+      params:
+        max_nan: 1.0
+    roll_agg:
+      module: RollExtractor
+      params:
+        window_size: 12
+        statistics:
+          - first
+          - mean
+          - median
+          - min
+          - max
+          - std
+        baseline: True
+        replace: False
+        closed: left
+    remove_nan_agg_case:
+      module: NanSetRemover
+      params:
+        max_nan: 1.0
+    create_label_feature:
+      module: DataCutterLabeler
+      params:
+        window_size: 1
+        stride: 1
+        flatten: True
+    encode_age:
+      module: FeatureEncoder
+      params:
+        attr_name: Age
+    encode_gender:
+      module: FeatureEncoder
+      params:
+        attr_name: Gender
+        encoder: OrdinalEncoder
+        encoder_params:
+          categories: [['MALE', 'FEMALE']]
+############################# PREDICT #################################
+predict:
+  dependency: 
+    preprocess: here
+    train: config/5vitals_age_gender_12hrs_train.yaml
+  storage: predict
+  module: MLPredictor

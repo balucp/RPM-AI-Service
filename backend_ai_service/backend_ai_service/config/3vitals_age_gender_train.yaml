@@ -1,0 +1,183 @@
+################################ DATALOADER ##############################
+load:
+  storage: read_data
+  module: SingleCSVLoader
+  params:
+    data_path: /Users/timothee/respiree/pipeline/data/NRF_data/all_data.csv
+    timestamp: Created Date
+    time_cols:
+      - Created Date
+      - MET Activation Date Time
+      - Death Date
+    case_id: LinkedCaseID
+    subject_id: KeyID
+    time_series_features:
+      HR: Heart Rate BPM for Nurse Charting Vital Signs
+      RR: Respiration Breadths Per Min for Nurse Charting Vital Signs
+      SpO2: O2 Saturation for Nurse Charting Vital Signs
+    attribute_features:
+      Age: Age
+      met_time: MET Activation Date Time
+      death_time: Death Date
+      Gender: Gender
+############################# PREPROCESSING #################################
+preprocess:
+  dependency: load
+  storage: feature
+  action:
+    - reorder
+    - remove_nan_timepoint
+    - remove_nan_case
+    - delete_data_after_met
+    - shift_death_time
+    - combine_death_met_time
+    - roll_agg
+    - remove_nan_agg_case
+    - create_label_feature
+    - encode_age
+    - encode_gender
+    - train_test_split
+  action_module:
+    reorder:
+      module: ColumnReorderer
+      params:
+        new_cols:
+          - RR
+          - HR
+          - SpO2
+    remove_nan_timepoint:
+      module: NanRemover
+      params:
+        how: all
+    remove_nan_case:
+      module: NanSetRemover
+      params:
+        max_nan: 1.0
+    delete_data_after_met:
+      module: TimeDeleter
+      params:
+        ts_name: met_time
+        mode: after
+    shift_death_time:
+      module: DeathTimeShifter
+      params:
+        ts_name: death_time
+    combine_death_met_time:
+      module: NanCombiner
+      params:
+        delete: false
+        attr_names:
+          - met_time
+          - death_time
+        out_name: &label_attr met_death_time
+    roll_agg:
+      module: RollExtractor
+      params:
+        window_size: 2
+        statistics:
+          - median
+        baseline: True
+        replace: False
+        closed: left
+    remove_nan_agg_case:
+      module: NanSetRemover
+      params:
+        max_nan: 1.0
+    create_label_feature:
+      module: DataCutterLabeler
+      params:
+        window_size: 1
+        stride: 1
+        prediction_window: 24
+        label_attr: *label_attr
+        flatten: True
+    encode_age:
+      module: FeatureEncoder
+      params:
+        attr_name: Age
+    encode_gender:
+      module: FeatureEncoder
+      params:
+        attr_name: Gender
+        encoder: OrdinalEncoder
+        encoder_params:
+          categories: [['MALE', 'FEMALE']]
+    train_test_split:
+      module: TrainTestSplitter
+      params:
+        ratio: 0.1
+############################# TRAIN #################################
+train:
+  dependency: preprocess
+  storage: model
+  module: MLTrainer
+  model_package: xgboost
+  model_estimator: XGBClassifier
+  model_params:
+    objective: binary:logistic
+    random_state: 5
+    learning_rate: 0.03
+    n_estimators: 256
+    max_depth: 4
+    min_child_weight: 16
+    scale_pos_weight: 1
+    subsample: 0.8
+  params:
+    imbalance_handler:
+      module: imblearn.under_sampling
+      function: RandomUnderSampler
+      params:
+        sampling_strategy: 1
+############################# PREDICT #################################
+predict:
+  dependency:
+    - preprocess
+    - train
+  storage: predict
+  module: MLPredictor
+############################# EVALUATE #################################
+evaluate:
+  dependency: predict
+  storage: evaluate
+  module: PointEventEvaluator
+  params:
+    label_attr: *label_attr
+    evaluate:
+      ap_point_point:
+        module: ap
+        params:
+          precision_mode: point
+          recall_mode: point
+      ap_point_event:
+        module: ap
+        params:
+          precision_mode: point
+          recall_mode: event
+      ap_event_event:
+        module: ap
+        params:
+          precision_mode: event
+          recall_mode: event
+      auc_ttp:
+        module: attp
+      prc_point_point:
+        module: precision_recall_curve
+        params:
+          precision_mode: point
+          recall_mode: point
+      prc_point_event:
+        module: precision_recall_curve
+        params:
+          precision_mode: point
+          recall_mode: event
+      prc_event_event:
+        module: precision_recall_curve
+        params:
+          precision_mode: event
+          recall_mode: event
+      trc_event:
+        module: ttp_recall_curve
+        params:
+          recall_mode: event
+ 
+ 

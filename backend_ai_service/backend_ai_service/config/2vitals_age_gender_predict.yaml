@@ -1,0 +1,109 @@
+################################ DATALOADER ##############################
+load:
+  storage: read_data
+  module: SingleCSVLoader
+  params:
+    data_path: 3_cases.csv
+    timestamp: Created Date
+    time_cols:
+      - Created Date
+    case_id: LinkedCaseID
+    subject_id: KeyID
+    time_series_features:
+      RR: Respiration Breadths Per Min for Nurse Charting Vital Signs
+      SpO2: O2 Saturation for Nurse Charting Vital Signs
+    attribute_features:
+      Age: Age
+      Gender: Gender
+############################# PREPROCESSING #################################
+preprocess:
+  dependency: load
+  storage: feature
+  action:
+    - reorder
+    - remove_nan_timepoint
+    - remove_nan_case
+    # - delete_data_after_met
+    # - shift_death_time
+    # - combine_death_met_time
+    - roll_agg
+    - remove_nan_agg_case
+    - create_label_feature
+    - encode_age
+    - encode_gender
+    # - train_test_split
+  action_module:
+    reorder:
+      module: ColumnReorderer
+      params:
+        new_cols:
+          - RR
+          - SpO2
+    remove_nan_timepoint:
+      module: NanRemover
+      params:
+        how: all
+    remove_nan_case:
+      module: NanSetRemover
+      params:
+        max_nan: 1.0
+    delete_data_after_met:
+      module: TimeDeleter
+      params:
+        ts_name: met_time
+        mode: after
+    shift_death_time:
+      module: DeathTimeShifter
+      params:
+        ts_name: death_time
+    combine_death_met_time:
+      module: NanCombiner
+      params:
+        delete: false
+        attr_names:
+          - met_time
+          - death_time
+        out_name: &label_attr met_death_time
+    roll_agg:
+      module: RollExtractor
+      params:
+        window_size: 1
+        statistics:
+          - first
+        baseline: True
+        replace: False
+        closed: left
+    remove_nan_agg_case:
+      module: NanSetRemover
+      params:
+        max_nan: 1.0
+    create_label_feature:
+      module: DataCutterLabeler
+      params:
+        window_size: 1
+        stride: 1
+        # prediction_window: 24
+        # label_attr: *label_attr
+        flatten: True
+    encode_age:
+      module: FeatureEncoder
+      params:
+        attr_name: Age
+    encode_gender:
+      module: FeatureEncoder
+      params:
+        attr_name: Gender
+        encoder: OrdinalEncoder
+        encoder_params:
+          categories: [['MALE', 'FEMALE']]
+    train_test_split:
+      module: TrainTestSplitter
+      params:
+        ratio: 0.1
+############################# PREDICT #################################
+predict:
+  dependency: 
+    preprocess: here
+    train: config/2vitals_age_gender_train.yaml
+  storage: predict
+  module: MLPredictor
